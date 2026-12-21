@@ -40,16 +40,39 @@ async function denyBrowserLocation(page: Page): Promise<void> {
   });
 }
 
-test("shows a safe unavailable state instead of using stale prices", async ({
+test("keeps payments available years later and flags ageing prices", async ({
   page,
 }) => {
-  await page.clock.install({ time: new Date("2027-12-01T12:00:00Z") });
+  await page.clock.install({ time: new Date("2035-01-01T12:00:00Z") });
   await page.goto("./");
 
-  await expect(page.getByRole("alert")).toContainText("Prices need a refresh.");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.locator("#manual-location").selectOption("gb-manchester");
+  await expect(page.locator("#price-source")).toContainText(
+    "Observed Apr 2026 · may be out of date",
+  );
+
+  await page
+    .getByRole("checkbox", { name: /real, voluntary personal gift/i })
+    .check();
   await expect(
-    page.getByRole("link", { name: /Buy me a beer for/ }),
-  ).toHaveCount(0);
+    page.getByRole("button", { name: `Buy me a beer for ${pounds(572)}` }),
+  ).toHaveAttribute("href", /paypal\.me/);
+});
+
+test("does not flag prices that are within the review window", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date("2026-09-05T12:00:00Z") });
+  await page.goto("./");
+
+  await page.locator("#manual-location").selectOption("gb-manchester");
+  await expect(page.locator("#price-source")).toContainText(
+    "Observed Apr 2026",
+  );
+  await expect(page.locator("#price-source")).not.toContainText(
+    "may be out of date",
+  );
 });
 
 test("starts private and creates an exact manual payment link", async ({

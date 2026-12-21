@@ -28,7 +28,7 @@ try {
   eyebrow.textContent = "BUY ME A BEER";
 
   const heading = document.createElement("h1");
-  heading.textContent = "Prices need a refresh.";
+  heading.textContent = "Prices are temporarily unavailable.";
 
   const copy = document.createElement("p");
   copy.textContent =

@@ -1,11 +1,12 @@
 name: Quality checks
 
+# No `schedule` trigger here: GitHub disables scheduled workflows after 60 days
+# without repository activity, which would also stop production deploys that
+# chain off this workflow. The weekly reminder lives in price-freshness.yml.
 on:
   pull_request:
   push:
     branches: [main]
-  schedule:
-    - cron: "17 8 * * 1"
 
 permissions:
   contents: read
@@ -25,9 +26,6 @@ jobs:
       - run: npm run typecheck
       - run: npm run test
       - run: npm run price:validate
-      - name: Check pricing expiry horizon
-        if: github.event_name == 'schedule'
-        run: npm run price:check-expiry
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
         env:

@@ -21,8 +21,8 @@ npm run dev
 | `npm run build`                         | Type-check and create the GitHub Pages build in `dist`.                     |
 | `npm run lint` / `npm run format:check` | Run static checks.                                                          |
 | `npm run test` / `npm run test:e2e`     | Run unit tests or build and test the production Pages site with Playwright. |
-| `npm run price:validate`                | Validate price structure, provenance, coverage, and current freshness.      |
-| `npm run price:check-expiry`            | Fail when any observation expires within 60 days.                           |
+| `npm run price:validate`                | Validate price structure, provenance, and coverage; warn on stale prices.   |
+| `npm run price:check-expiry`            | Fail when any observation goes stale within 60 days.                        |
 
 ## Location and privacy
 
@@ -36,7 +36,9 @@ Prices are committed in `src/data/uk-beer-prices.json` as integer pence. Resolut
 
 The regional table and UK fallback are CGA/NIQ figures explicitly reproduced by [Express.co.uk](https://www.express.co.uk/life-style/food/2056579/uks-cheapest-most-expensive-areas) in May 2025. CGA's underlying sample and fieldwork are not public, so these are labelled secondary estimates rather than official statistics. City overrides come from Finder's [International Pint Price Map](https://www.finder.com/uk/banking/international-pint-price-map), which aggregates Expatistan and Numbeo observations as of April 2026. The selected amount shows its own observation date and source in the interface.
 
-Every price must remain traceable to a source that explicitly publishes that locality's value. The runtime validator rejects observations older than 18 months, insecure source URLs, duplicate or missing sources, ambiguous aliases, invalid parent regions, and malformed dates. A weekly CI check warns 60 days before any observation expires; invalid data renders a safe unavailable state rather than enabling payment. Add or change a zone only with a dated, attributable source and matching aliases.
+Every price must remain traceable to a source that explicitly publishes that locality's value. Validation rejects insecure source URLs, duplicate or missing sources, ambiguous aliases, invalid parent regions, and malformed dates; structurally invalid data renders a safe unavailable state rather than enabling payment. These checks never depend on the current date, so data that passes at build time cannot start failing later in a visitor's browser.
+
+Freshness is advisory rather than an outage switch. Once an observation is more than 18 months old, the live site keeps working and labels that price "may be out of date". `npm run price:validate` (also run by CI and production builds) warns about stale observations but fails only on structural problems or future dates, so ageing data never blocks a deploy. A separate weekly **Price freshness** workflow fails 60 days before any observation goes stale, as a reminder to refresh it. GitHub disables scheduled workflows after 60 days without repository activity, so re-enable it from the Actions tab if that happens; the site and deployments don't depend on it. Add or change a zone only with a dated, attributable source and matching aliases.
 
 Checkout is isolated behind a provider interface so hosted payment services can be changed without coupling them to location or pricing. The current adapter uses the documented `https://paypal.me/<profile>/<amount>GBP` format. It opens PayPal in a new tab, where the visitor reviews the amount. This static app cannot know whether a payment succeeded and does not claim otherwise.
 

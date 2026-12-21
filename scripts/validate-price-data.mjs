@@ -1,40 +1,85 @@
 import { readFile } from "node:fs/promises";
-import { parsePriceDataset } from "../src/domain/pricing.ts";
+import {
+  findFutureDates,
+  findStaleZones,
+  maximumObservationAgeMonths,
+  parsePriceDataset,
+} from "../src/domain/pricing.ts";
 
-const horizonArgument = process.argv.find((argument) =>
+// Usage: validate-price-data.mjs [--horizon-days=N] [--require-fresh]
+// Structural and future-date problems always fail. Stale observations only
+// warn unless --require-fresh is set, so ageing data never blocks a deploy.
+const argumentsList = process.argv.slice(2);
+const horizonArgument = argumentsList.find((argument) =>
   argument.startsWith("--horizon-days="),
 );
 const horizonDays = horizonArgument
   ? Number(horizonArgument.slice("--horizon-days=".length))
   : 0;
+const requireFresh = argumentsList.includes("--require-fresh");
+
+function report(level, message) {
+  const output =
+    process.env.GITHUB_ACTIONS === "true" ? `::${level}::${message}` : message;
+  if (level === "error") {
+    console.error(output);
+  } else {
+    console.warn(output);
+  }
+}
 
 if (!Number.isSafeInteger(horizonDays) || horizonDays < 0) {
-  console.error("Price validation horizon must be a non-negative integer.");
+  report("error", "Price validation horizon must be a non-negative integer.");
   process.exitCode = 1;
 } else {
-  const referenceDate = new Date();
-  referenceDate.setUTCDate(referenceDate.getUTCDate() + horizonDays);
+  const today = new Date();
+  const horizonDate = new Date(today);
+  horizonDate.setUTCDate(horizonDate.getUTCDate() + horizonDays);
 
   const datasetUrl = new URL(
     "../src/data/uk-beer-prices.json",
     import.meta.url,
   );
-  const dataset = JSON.parse(await readFile(datasetUrl, "utf8"));
+  const rawDataset = JSON.parse(await readFile(datasetUrl, "utf8"));
 
   try {
-    parsePriceDataset(dataset, referenceDate);
-    console.log(
-      horizonDays === 0
-        ? "Price data is valid."
-        : `Price data remains valid for at least ${horizonDays} days.`,
-    );
+    const dataset = parsePriceDataset(rawDataset);
+    const futureDates = findFutureDates(dataset, today);
+    const staleZones = findStaleZones(dataset, horizonDate);
+
+    if (futureDates.length > 0) {
+      report("error", `Price data has future dates: ${futureDates.join(" ")}`);
+      process.exitCode = 1;
+    }
+
+    if (staleZones.length > 0) {
+      const when =
+        horizonDays === 0
+          ? "are older"
+          : `will be older within ${horizonDays} days`;
+      const message = `${staleZones.length} price observation(s) ${when} than ${maximumObservationAgeMonths} months: ${staleZones
+        .map((zone) => `${zone.id} (${zone.observedAt})`)
+        .join(
+          ", ",
+        )}. The site keeps working and labels them as possibly out of date; refresh them from a dated source.`;
+      if (requireFresh) {
+        report("error", message);
+        process.exitCode = 1;
+      } else {
+        report("warning", message);
+      }
+    } else if (futureDates.length === 0) {
+      console.log(
+        horizonDays === 0
+          ? "Price data is valid and current."
+          : `Price data is valid and stays current for at least ${horizonDays} days.`,
+      );
+    }
   } catch (error) {
-    console.error(
-      horizonDays === 0
-        ? "Price data validation failed."
-        : `Price data expires within ${horizonDays} days.`,
+    report(
+      "error",
+      `Price data validation failed. ${error instanceof Error ? error.message : error}`,
     );
-    console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
   }
 }

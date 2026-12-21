@@ -1,6 +1,6 @@
 import type { PriceDataset, ResolvedPrice, ResolutionSource } from "../types";
 import { formatPounds, type PaymentProvider } from "../domain/payment";
-import { resolvePrice } from "../domain/pricing";
+import { isObservationStale, resolvePrice } from "../domain/pricing";
 import {
   BigDataCloudLocationProvider,
   locateVisitor,
@@ -353,9 +353,11 @@ export function createApp(
       );
       priceSource.append(
         document.createTextNode(
-          `Observed ${formatObservationDate(resolved.zone.observedAt)} · ${
-            sources.length === 1 ? "Source: " : "Sources: "
-          }`,
+          `Observed ${formatObservationDate(resolved.zone.observedAt)}${
+            isObservationStale(resolved.zone.observedAt)
+              ? " · may be out of date"
+              : ""
+          } · ${sources.length === 1 ? "Source: " : "Sources: "}`,
         ),
       );
       for (const [index, source] of sources.entries()) {

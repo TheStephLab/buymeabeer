@@ -21,7 +21,7 @@ const requiredRegionIds = [
 ];
 const identifierPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const allowedKinds = new Set(["country", "region", "city"]);
-const maximumObservationAgeMonths = 18;
+export const maximumObservationAgeMonths = 18;
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -50,34 +50,56 @@ function validDate(value: unknown): value is string {
   );
 }
 
-function observationDateError(
-  value: unknown,
-  referenceDate: Date,
-): "invalid" | "future" | "stale" | undefined {
-  if (!validDate(value)) {
-    return "invalid";
-  }
+function parseDate(value: string): Date {
+  return new Date(`${value}T00:00:00Z`);
+}
 
-  const observed = new Date(`${value}T00:00:00Z`);
-  const reference = new Date(
-    Date.UTC(
-      referenceDate.getUTCFullYear(),
-      referenceDate.getUTCMonth(),
-      referenceDate.getUTCDate(),
-    ),
+function startOfUtcDay(date: Date): Date {
+  return new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
   );
-  const oldestAccepted = new Date(reference);
+}
+
+/**
+ * Whether an observation is older than the review window at `referenceDate`.
+ * Staleness is advisory: it labels a price, never disables the site.
+ */
+export function isObservationStale(
+  observedAt: string,
+  referenceDate: Date = new Date(),
+): boolean {
+  const oldestAccepted = startOfUtcDay(referenceDate);
   oldestAccepted.setUTCMonth(
     oldestAccepted.getUTCMonth() - maximumObservationAgeMonths,
   );
+  return parseDate(observedAt) < oldestAccepted;
+}
 
-  if (observed > reference) {
-    return "future";
+export function findStaleZones(
+  dataset: PriceDataset,
+  referenceDate: Date = new Date(),
+): PriceZone[] {
+  return dataset.zones.filter((zone) =>
+    isObservationStale(zone.observedAt, referenceDate),
+  );
+}
+
+/** Data-entry check for CI; never run against a visitor's clock. */
+export function findFutureDates(
+  dataset: PriceDataset,
+  referenceDate: Date = new Date(),
+): string[] {
+  const today = startOfUtcDay(referenceDate);
+  const errors: string[] = [];
+  if (parseDate(dataset.reviewedAt) > today) {
+    errors.push("Dataset review date cannot be in the future.");
   }
-  if (observed < oldestAccepted) {
-    return "stale";
+  for (const zone of dataset.zones) {
+    if (parseDate(zone.observedAt) > today) {
+      errors.push(`Price zone "${zone.id}" observation date is in the future.`);
+    }
   }
-  return undefined;
+  return errors;
 }
 
 export function normalizeLocationName(value: string): string {
@@ -145,10 +167,11 @@ export function resolvePrice(
     : undefined;
 }
 
-export function validatePriceDataset(
-  input: unknown,
-  referenceDate: Date = new Date(),
-): string[] {
+/**
+ * Structural validation only. It deliberately ignores the current date so a
+ * dataset that passed at build time can never fail later in a browser.
+ */
+export function validatePriceDataset(input: unknown): string[] {
   const errors: string[] = [];
   const dataset = asRecord(input);
   if (!dataset) {
@@ -163,17 +186,6 @@ export function validatePriceDataset(
   }
   if (!validDate(dataset.reviewedAt)) {
     errors.push("Dataset review date is invalid.");
-  } else if (
-    new Date(`${dataset.reviewedAt}T00:00:00Z`) >
-    new Date(
-      Date.UTC(
-        referenceDate.getUTCFullYear(),
-        referenceDate.getUTCMonth(),
-        referenceDate.getUTCDate(),
-      ),
-    )
-  ) {
-    errors.push("Dataset review date cannot be in the future.");
   }
   if (
     !Array.isArray(dataset.supportedCountries) ||
@@ -279,9 +291,8 @@ export function validatePriceDataset(
       errors.push(`Price zone "${id}" must use currency GBP.`);
     }
 
-    const dateError = observationDateError(zone.observedAt, referenceDate);
-    if (dateError) {
-      errors.push(`Price zone "${id}" observation date is ${dateError}.`);
+    if (!validDate(zone.observedAt)) {
+      errors.push(`Price zone "${id}" observation date is invalid.`);
     }
 
     if (!stringArray(zone.sourceIds) || zone.sourceIds.length === 0) {
@@ -361,11 +372,8 @@ export function validatePriceDataset(
   return errors;
 }
 
-export function parsePriceDataset(
-  input: unknown,
-  referenceDate: Date = new Date(),
-): PriceDataset {
-  const errors = validatePriceDataset(input, referenceDate);
+export function parsePriceDataset(input: unknown): PriceDataset {
+  const errors = validatePriceDataset(input);
   if (errors.length > 0) {
     throw new Error(`Price data cannot be used: ${errors.join(" ")}`);
   }
